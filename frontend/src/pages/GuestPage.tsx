@@ -6,8 +6,8 @@
  * No account: agreeing gives a guest token for this event only (about 2 hours).
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Camera, Download, RotateCcw, Search } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Camera, Download, Image as ImageIcon, RotateCcw, Search } from "lucide-react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { useParams } from "react-router";
 
 import { ApiError, api, call } from "../api/client";
@@ -15,6 +15,9 @@ import { PhotoGrid } from "../components/PhotoGrid";
 import { Button, Card, ErrorText, Logo, Spinner } from "../components/ui";
 
 type GuestSession = { token: string; expiresAt: number };
+
+const PICKER =
+  "cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-field px-4 py-2.5 text-sm hover:bg-field-hover";
 
 function loadGuestSession(shareCode: string): GuestSession | null {
   const saved = sessionStorage.getItem(`facefind.guest.${shareCode}`);
@@ -73,6 +76,12 @@ export default function GuestPage() {
     },
   });
 
+  function pickSelfie(e: ChangeEvent<HTMLInputElement>) {
+    setSelfie(e.target.files?.[0] ?? null);
+    e.target.value = ""; // so picking the same photo again still counts as a change
+    search.reset();
+  }
+
   function submitConsent(e: FormEvent) {
     e.preventDefault();
     startSession.mutate();
@@ -127,11 +136,15 @@ export default function GuestPage() {
                 )}
                 <div className="space-y-3">
                   <p className="text-sm text-muted">A clear photo of your face, looking at the camera, works best.</p>
-                  <div className="flex flex-wrap gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-field px-4 py-2.5 text-sm hover:bg-field-hover">
-                      <Camera className="size-4" aria-hidden /> {selfie ? "Change photo" : "Take or choose a photo"}
-                      <input type="file" accept="image/*" hidden
-                        onChange={(e) => { setSelfie(e.target.files?.[0] ?? null); search.reset(); }} />
+                  <div className="grid gap-2 sm:flex sm:flex-wrap">
+                    {/* Phones only (touch screens): capture="user" opens the front camera directly. */}
+                    <label className={`${PICKER} hidden pointer-coarse:inline-flex`}>
+                      <Camera className="size-4" aria-hidden /> {selfie ? "Retake selfie" : "Take a selfie"}
+                      <input type="file" accept="image/*" capture="user" hidden onChange={pickSelfie} />
+                    </label>
+                    <label className={`${PICKER} inline-flex`}>
+                      <ImageIcon className="size-4" aria-hidden /> {selfie ? "Choose another photo" : "Choose a photo"}
+                      <input type="file" accept="image/*" hidden onChange={pickSelfie} />
                     </label>
                     <Button disabled={!selfie} busy={search.isPending} onClick={() => selfie && search.mutate(selfie)}>
                       <Search className="size-4" aria-hidden /> Find my photos

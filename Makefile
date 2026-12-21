@@ -3,7 +3,7 @@
 
 BACKEND := cd backend &&
 
-.PHONY: help env install models up down reset-db migrate migration dev worker seed create-admin test lint format db-shell docker-build docker-models docker-up docker-down openapi
+.PHONY: help env install models up down reset-db migrate migration dev worker seed create-admin test lint format db-shell docker-build docker-models docker-up docker-down phone openapi
 
 help: ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -71,6 +71,26 @@ docker-models: docker-build ## Download the face model into the Docker volume
 
 docker-up: ## Run everything in Docker: services, migrations, API on :8000, worker
 	docker compose --profile app up -d --build --wait
+
+# A phone can't open "localhost" (that's the phone itself), so this uses this
+# computer's address on your Wi-Fi. The phone must be on the same network.
+LAN_IP := $(shell ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | cut -d' ' -f1)
+
+phone: ## Try the app on a phone on your Wi-Fi (Docker API + frontend dev server)
+	# Photo links point at the frontend dev server, which passes them on to storage,
+	# so the phone only needs this one address.
+	S3_PUBLIC_ENDPOINT_URL=http://$(LAN_IP):5173 docker compose --profile app up -d --build --wait
+	@echo ""
+	@echo "  On your phone, open:  http://$(LAN_IP):5173"
+	@echo "  Guest links work the same way:  http://$(LAN_IP):5173/e/<share code>"
+	@echo ""
+	@if curl -s -o /dev/null --max-time 2 http://$(LAN_IP):5173; then \
+		echo "  A frontend dev server is already running and reachable: using it."; \
+	elif lsof -nP -iTCP:5173 -sTCP:LISTEN >/dev/null 2>&1; then \
+		echo "  Port 5173 is taken by a dev server phones can't reach. Stop it, then run make phone again."; exit 1; \
+	else \
+		cd frontend && npx vite --host; \
+	fi
 
 docker-down: ## Stop all containers, including the app
 	docker compose --profile app down

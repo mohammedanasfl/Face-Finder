@@ -66,7 +66,9 @@ services:
       QDRANT_URL: http://qdrant:6333
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://s3:8333
-      S3_PUBLIC_ENDPOINT_URL: http://localhost:8333  # what your browser can open
+      # What your browser can open. `make phone` points it at the frontend dev
+      # server on this computer's Wi-Fi address, so a phone can load photos too.
+      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:8333}
     depends_on:
       postgres: { condition: service_healthy }
 

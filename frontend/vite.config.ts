@@ -12,6 +12,9 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:8000",
       "/health": "http://127.0.0.1:8000",
+      // Photos too (`make phone`): then a phone needs only this one address.
+      // The Host header is passed through unchanged, so signed photo links still match.
+      "/facefind-photos": { target: "http://127.0.0.1:8333", changeOrigin: false },
     },
   },
 });
