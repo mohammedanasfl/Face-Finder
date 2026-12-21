@@ -1,4 +1,4 @@
-# Runs on every push and pull request. Three jobs run side by side:
+# Runs on pushes to main, on pull requests, and by hand. Three jobs run side by side:
 #   backend:  lint, type checks, migrations, and the tests against real services
 #   frontend: type checks, lint and a production build
 #   image:    builds the arm64 Docker image the Oracle server will run
