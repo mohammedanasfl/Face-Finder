@@ -1,68 +1,58 @@
+# Local development services. Start them with:  make up
+#
+# The API and worker run on your machine with `uv` (fast reloads while coding);
+# they are added here as containers in a later phase, for deployment.
+
+name: facefind
+
 services:
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: facefind-backend
-    ports:
-      - "8000:8000"
-    volumes:
-      # Mount the data directories so that uploaded and processed images persist on the host machine
-      - ./data:/app/data
-      - ./database:/app/database
-      - ./uploads:/app/uploads
-      - ./models:/root/.insightface/models
+  postgres:
+    image: postgres:18-alpine
     environment:
-      - PYTHONUNBUFFERED=1
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?set JWT_SECRET_KEY}
-      - ADMIN_SECRET_KEY=${ADMIN_SECRET_KEY:?set ADMIN_SECRET_KEY}
-      - USER_SECRET_KEY=${USER_SECRET_KEY:?set USER_SECRET_KEY}
-      - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
-      - SEARCH_SIMILARITY_THRESHOLD=${SEARCH_SIMILARITY_THRESHOLD:-0.40}
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-    restart: unless-stopped
-    depends_on:
-      - redis
+      POSTGRES_USER: facefind
+      POSTGRES_PASSWORD: facefind
+      POSTGRES_DB: facefind
+    # pg_stat_statements records how often and how slowly every query runs.
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    ports: ["5432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U facefind -d facefind"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports: ["6333:6333", "6334:6334"]  # 6333 = REST + web dashboard at /dashboard, 6334 = gRPC
+    volumes:
+      - qdrant-data:/qdrant/storage
 
   redis:
-    image: redis:7-alpine
-    container_name: facefind-redis
-    ports:
-      - "6379:6379"
-    restart: unless-stopped
+    # Valkey: the open-source fork of Redis. Same commands, same Python client.
+    image: valkey/valkey:8-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
-  celery_worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: facefind-celery-worker
-    command: celery -A app.workers.celery_worker worker --loglevel=info
+  s3:
+    # SeaweedFS speaks the S3 API, like Cloudflare R2 in production.
+    # (MinIO's free edition is no longer maintained, so we don't use it.)
+    image: chrislusf/seaweedfs:latest
+    command: >
+      server -dir=/data -ip.bind=0.0.0.0
+      -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports: ["8333:8333"]
     volumes:
-      - ./data:/app/data
-      - ./database:/app/database
-      - ./uploads:/app/uploads
-      - ./models:/root/.insightface/models
-    environment:
-      - PYTHONUNBUFFERED=1
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?set JWT_SECRET_KEY}
-      - ADMIN_SECRET_KEY=${ADMIN_SECRET_KEY:?set ADMIN_SECRET_KEY}
-      - USER_SECRET_KEY=${USER_SECRET_KEY:?set USER_SECRET_KEY}
-      - SEARCH_SIMILARITY_THRESHOLD=${SEARCH_SIMILARITY_THRESHOLD:-0.40}
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-    depends_on:
-      - redis
-      - backend
-    restart: unless-stopped
+      - s3-data:/data
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
 
-  frontend:
-    build:
-      context: ./frontend/react-app
-      dockerfile: Dockerfile
-    container_name: facefind-frontend
-    ports:
-      - "5173:80" # Exposes the Nginx server on port 5173 to match the Vite dev server expected port
-    depends_on:
-      - backend
-    restart: unless-stopped
+volumes:
+  postgres-data:
+  qdrant-data:
+  s3-data:
