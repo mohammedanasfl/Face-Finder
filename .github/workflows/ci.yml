@@ -1,66 +1,103 @@
-name: CI/CD
+# Runs on pushes to main, on pull requests, and by hand. Three jobs run side by side:
+#   backend:  lint, type checks, migrations, and the tests against real services
+#   frontend: type checks, lint and a production build
+#   image:    builds the arm64 Docker image the Oracle server will run
+name: CI
 
 on:
   push:
-    branches: [main, dev]
-  pull_request:
     branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the older, now pointless, run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: Run Unit Tests
-    runs-on: ubuntu-latest
-
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python 3.9
-        uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.9"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
 
-      - name: Cache pip dependencies
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('requirements-test.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
-      - name: Install test dependencies
-        # Use requirements-test.txt to skip heavy AI packages (insightface, faiss, onnxruntime)
-        # which are not needed for unit tests since all AI calls are mocked.
-        run: pip install -r requirements-test.txt
-
-      - name: Run tests
-        env:
-          JWT_SECRET_KEY: test-jwt-secret
-          ADMIN_SECRET_KEY: test-admin-secret
-          USER_SECRET_KEY: test-user-secret
-        run: python -m pytest tests/ -v --tb=short
-
-  deploy:
-    name: Deploy to HuggingFace Spaces
-    runs-on: ubuntu-latest
-    needs: test  # only runs if the test job passes
-    # only deploy on direct pushes to main, not on pull requests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # full history needed for git push
-
-      - name: Strip binary files from history and push to HuggingFace
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Start Postgres, Qdrant, Redis and S3 (same as `make up`)
+        working-directory: .
         run: |
-          pip install git-filter-repo
-          git filter-repo --path screenshot.png --invert-paths --force
-          git config user.email "ci-bot@github.com"
-          git config user.name "GitHub CI Bot"
-          git remote add huggingface https://anas21072001:$HF_TOKEN@huggingface.co/spaces/anas21072001/Face-Finder
-          git push huggingface main --force
+          make env
+          docker compose up -d --wait
 
+      - name: Install packages
+        run: uv sync --locked --extra ml
+
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy app scripts
+
+      - name: Migrations apply, and match the models
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Frontend API description is up to date
+        run: |
+          uv run python -m scripts.export_openapi > ../frontend/openapi.json
+          git diff --exit-code ../frontend/openapi.json || {
+            echo "::error::frontend/openapi.json is stale. Run 'make openapi' and commit it."; exit 1; }
+
+      - name: Tests
+        # The real face model isn't downloaded here; tests that need it are skipped.
+        run: uv run pytest --cov=app --cov-report=term-missing:skip-covered
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Generated API types match openapi.json
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/schema.d.ts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+  image:
+    # GitHub's free ARM runners build natively for the arm64 Oracle server.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          platforms: linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

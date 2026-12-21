@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "facefind",
+      "credentials": [
+        {
+          "accessKey": "facefind",
+          "secretKey": "facefind-local-secret"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

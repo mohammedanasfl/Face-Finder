@@ -25,3 +25,11 @@ models/
 # OS
 .DS_Store
 Thumbs.db
+
+# Backend (v2)
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
