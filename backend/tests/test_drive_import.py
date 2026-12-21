@@ -17,7 +17,7 @@ from app.config import get_settings
 from app.database import SessionFactory
 from app.faces.fake_engine import make_test_image
 from app.faces.runner import FaceRunner
-from app.imports.drive import FOLDER_TYPE, DriveClient, FolderNotFoundError
+from app.imports.drive import FOLDER_TYPE, ApiKeyRejectedError, DriveClient, FolderNotFoundError
 from app.imports.models import ImportJob, ImportStatus
 from app.photos import storage
 from app.photos.models import Photo, PhotoStatus
@@ -88,6 +88,31 @@ async def test_a_private_or_missing_folder_is_reported_clearly() -> None:
     transport = httpx.MockTransport(fake_drive(missing_folder=True))
     async with httpx.AsyncClient(transport=transport) as http:
         with pytest.raises(FolderNotFoundError, match="Anyone with the link"):
+            [f async for f in DriveClient("k", http).list_photos(ROOT, max_files=10)]
+
+
+# The exact body Google sends when the key's project may not use the API.
+KEY_DENIED = {
+    "error": {
+        "code": 403,
+        "message": "Permission denied on the service.",
+        "status": "PERMISSION_DENIED",
+        "details": [
+            {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "ACCESS_DENIED",
+                "domain": "googleapis.com",
+                "metadata": {"service": "drive.googleapis.com"},
+            }
+        ],
+    }
+}
+
+
+async def test_a_rejected_api_key_is_not_reported_as_a_missing_folder() -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(403, json=KEY_DENIED))
+    async with httpx.AsyncClient(transport=transport) as http:
+        with pytest.raises(ApiKeyRejectedError, match="ACCESS_DENIED"):
             [f async for f in DriveClient("k", http).list_photos(ROOT, max_files=10)]
 
 

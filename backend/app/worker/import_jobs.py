@@ -26,7 +26,7 @@ from app.imports.drive import (
     DriveError,
     DriveFile,
     FileSkippedError,
-    FolderNotFoundError,
+    PermanentDriveError,
 )
 from app.imports.models import ImportJob, ImportStatus
 from app.photos import storage
@@ -123,7 +123,7 @@ async def run_import(ctx: WorkerContext, job: ClaimedImport, http: httpx.AsyncCl
     # raises. It also catches ordinary errors raised before the TaskGroup started.
     except* LeaseLostError:
         log.warning("import %s was taken over by another worker", job.id)
-    except* FolderNotFoundError as group:
+    except* PermanentDriveError as group:
         await finish(ctx, job, ImportStatus.FAILED, str(group.exceptions[0]))
     except* Exception as group:
         error = group.exceptions[0]

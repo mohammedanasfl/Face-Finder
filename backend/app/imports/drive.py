@@ -32,8 +32,33 @@ class DriveError(Exception):
     pass
 
 
-class FolderNotFoundError(DriveError):
-    """The folder doesn't exist or isn't shared publicly. Retrying won't help."""
+class PermanentDriveError(DriveError):
+    """Something the organizer or the server admin must fix. Retrying won't help."""
+
+
+class FolderNotFoundError(PermanentDriveError):
+    """The folder doesn't exist or isn't shared publicly."""
+
+
+class ApiKeyRejectedError(PermanentDriveError):
+    """Google refused our API key (disabled API, key restrictions, blocked project...)."""
+
+
+# Reasons Google gives when the problem is the API key or its Cloud project,
+# not the folder. (Google returns them for every API, so they're worth telling apart.)
+KEY_PROBLEMS = {
+    "API_KEY_INVALID",
+    "API_KEY_SERVICE_BLOCKED",
+    "API_KEY_HTTP_REFERRER_BLOCKED",
+    "API_KEY_IP_ADDRESS_BLOCKED",
+    "API_KEY_ANDROID_APP_BLOCKED",
+    "API_KEY_IOS_APP_BLOCKED",
+    "SERVICE_DISABLED",
+    "CONSUMER_INVALID",
+    "ACCESS_DENIED",
+    "keyInvalid",
+    "accessNotConfigured",
+}
 
 
 class FileSkippedError(DriveError):
@@ -84,6 +109,7 @@ class DriveClient:
             params={"fields": "id,mimeType", "supportsAllDrives": "true"},
             headers=self.headers,
         )
+        _raise_if_key_rejected(response)
         if response.status_code in (403, 404):
             raise FolderNotFoundError(
                 "Drive folder not found. Check the link, and share the folder as "
@@ -123,6 +149,9 @@ class DriveClient:
             params={"alt": "media", "supportsAllDrives": "true"},
             headers=self.headers,
         ) as response:
+            if response.status_code in (400, 403):
+                await response.aread()  # a streamed response's body must be read first
+                _raise_if_key_rejected(response)
             if response.status_code in (403, 404):
                 raise FileSkippedError(f"{file.name}: no access ({response.status_code})")
             _raise_for_status(response)
@@ -136,7 +165,33 @@ class DriveClient:
         return b"".join(chunks)
 
 
+def _error_reasons(response: httpx.Response) -> set[str]:
+    """The machine-readable reasons in a Google error response (both formats)."""
+    try:
+        error = response.json().get("error", {})
+    except ValueError:
+        return set()
+    if not isinstance(error, dict):
+        return set()
+    reasons = {d.get("reason") for d in error.get("details", []) if isinstance(d, dict)}
+    reasons |= {e.get("reason") for e in error.get("errors", []) if isinstance(e, dict)}
+    return {r for r in reasons if isinstance(r, str)}
+
+
+def _raise_if_key_rejected(response: httpx.Response) -> None:
+    if response.status_code not in (400, 403):
+        return
+    problem = _error_reasons(response) & KEY_PROBLEMS
+    if problem:
+        raise ApiKeyRejectedError(
+            f"Google rejected the server's API key ({', '.join(sorted(problem))}). "
+            "Check GOOGLE_API_KEY, that the Drive API is enabled in the key's Google Cloud "
+            "project, and the key's restrictions."
+        )
+
+
 def _raise_for_status(response: httpx.Response) -> None:
+    _raise_if_key_rejected(response)
     if response.status_code == 429 or response.status_code >= 500:
         # Rate-limited or a Google hiccup: worth retrying the whole job later.
         raise DriveError(f"Google Drive answered {response.status_code}; will retry")
