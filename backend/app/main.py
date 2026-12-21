@@ -116,4 +116,5 @@ def create_app() -> FastAPI:
 
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per Qdrant call is noise
 app = create_app()

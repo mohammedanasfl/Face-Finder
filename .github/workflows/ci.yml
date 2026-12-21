@@ -1,0 +1,103 @@
+# Runs on every push and pull request. Three jobs run side by side:
+#   backend:  lint, type checks, migrations, and the tests against real services
+#   frontend: type checks, lint and a production build
+#   image:    builds the arm64 Docker image the Oracle server will run
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the older, now pointless, run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Start Postgres, Qdrant, Redis and S3 (same as `make up`)
+        working-directory: .
+        run: |
+          make env
+          docker compose up -d --wait
+
+      - name: Install packages
+        run: uv sync --locked --extra ml
+
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy app scripts
+
+      - name: Migrations apply, and match the models
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Frontend API description is up to date
+        run: |
+          uv run python -m scripts.export_openapi > ../frontend/openapi.json
+          git diff --exit-code ../frontend/openapi.json || {
+            echo "::error::frontend/openapi.json is stale. Run 'make openapi' and commit it."; exit 1; }
+
+      - name: Tests
+        # The real face model isn't downloaded here; tests that need it are skipped.
+        run: uv run pytest --cov=app --cov-report=term-missing:skip-covered
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Generated API types match openapi.json
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/schema.d.ts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+  image:
+    # GitHub's free ARM runners build natively for the arm64 Oracle server.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          platforms: linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

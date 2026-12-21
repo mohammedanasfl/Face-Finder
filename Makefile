@@ -3,7 +3,7 @@
 
 BACKEND := cd backend &&
 
-.PHONY: help env install models up down reset-db migrate migration dev worker seed create-admin test lint format db-shell
+.PHONY: help env install models up down reset-db migrate migration dev worker seed create-admin test lint format db-shell docker-build docker-models docker-up docker-down openapi
 
 help: ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -58,3 +58,19 @@ format: ## Fix code style automatically
 
 db-shell: ## Open psql inside the Postgres container
 	docker compose exec postgres psql -U facefind -d facefind
+
+openapi: ## Refresh frontend/openapi.json and the frontend's TypeScript API types
+	$(BACKEND) uv run python -m scripts.export_openapi > ../frontend/openapi.json
+	cd frontend && npm run gen:api
+
+docker-build: ## Build the backend image (arm64 on an ARM Mac, like the server)
+	docker compose --profile app build
+
+docker-models: docker-build ## Download the face model into the Docker volume
+	docker compose --profile app run --rm --no-deps api python -m scripts.download_models
+
+docker-up: ## Run everything in Docker: services, migrations, API on :8000, worker
+	docker compose --profile app up -d --build --wait
+
+docker-down: ## Stop all containers, including the app
+	docker compose --profile app down

@@ -99,6 +99,10 @@ async def _to_matches(
             photo_id=photo.id,
             similarity=round(scores[photo.id], 4),
             view_url=storage.presigned_download_url(photo.storage_key),
+            thumbnail_url=storage.presigned_download_url(storage.thumbnail_key(photo.storage_key)),
+            download_url=storage.presigned_download_url(
+                photo.storage_key, download_as=photo.original_filename
+            ),
             width=photo.width,
             height=photo.height,
         )

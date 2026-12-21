@@ -30,6 +30,15 @@ class DecodedImage:
     scale: float  # pixels.width / width; divide model coordinates by it
 
 
+def make_thumbnail(image: DecodedImage, size: int = 480, quality: int = 80) -> bytes:
+    """A small JPEG preview for photo grids (a few dozen KB instead of megabytes)."""
+    preview = Image.fromarray(image.pixels)
+    preview.thumbnail((size, size))
+    buffer = io.BytesIO()
+    preview.save(buffer, "JPEG", quality=quality, optimize=True)
+    return buffer.getvalue()
+
+
 EXIF_ORIENTATION = 0x0112
 
 

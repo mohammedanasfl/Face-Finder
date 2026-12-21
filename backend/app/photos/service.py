@@ -81,6 +81,7 @@ async def create_uploads(
             UploadTarget(
                 photo_id=photo_id,
                 filename=file.filename,
+                sha256=file.sha256,
                 upload_url=storage.presigned_upload_url(key, file.content_type),
                 headers={"Content-Type": file.content_type},
             )
@@ -136,6 +137,11 @@ def to_photo_out(photo: Photo) -> PhotoOut:
         last_error=photo.last_error,
         created_at=photo.created_at,
         view_url=storage.presigned_download_url(photo.storage_key) if uploaded else None,
+        thumbnail_url=(
+            storage.presigned_download_url(storage.thumbnail_key(photo.storage_key))
+            if photo.status == PhotoStatus.INDEXED
+            else None
+        ),
     )
 
 

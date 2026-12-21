@@ -14,6 +14,7 @@ from async code, so they don't block other requests while they wait.
 
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
 import boto3
 from botocore.client import Config
@@ -72,16 +73,31 @@ def presigned_upload_url(key: str, content_type: str) -> str:
     )
 
 
-def presigned_download_url(key: str) -> str:
-    """A temporary URL for viewing or downloading one photo."""
+def presigned_download_url(key: str, download_as: str | None = None) -> str:
+    """A temporary URL for viewing one photo.
+
+    With `download_as`, the browser saves the file under that name instead of
+    showing it (the URL asks storage to send a Content-Disposition header).
+    """
     settings = get_settings()
+    params = {"Bucket": settings.s3_bucket, "Key": key}
+    if download_as:
+        # A plain-ASCII name for old browsers, plus the real (UTF-8) name (RFC 6266).
+        ascii_name = download_as.encode("ascii", "replace").decode().replace("?", "_")
+        ascii_name = ascii_name.replace('"', "")
+        params["ResponseContentDisposition"] = (
+            f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(download_as)}"
+        )
     return str(
         _public_client().generate_presigned_url(
-            "get_object",
-            Params={"Bucket": settings.s3_bucket, "Key": key},
-            ExpiresIn=settings.presigned_url_ttl_s,
+            "get_object", Params=params, ExpiresIn=settings.presigned_url_ttl_s
         )
     )
+
+
+def thumbnail_key(key: str) -> str:
+    """Where the small preview of a photo is stored."""
+    return f"thumbs/{key}.jpg"
 
 
 def object_size(key: str) -> int | None:

@@ -131,7 +131,8 @@ async def delete_event(ctx: WorkerContext, event_id: uuid.UUID) -> None:
         keys = list(
             await session.scalars(select(Photo.storage_key).where(Photo.event_id == event_id))
         )
-    await asyncio.to_thread(storage.delete_objects, keys)
+    thumbnails = [storage.thumbnail_key(key) for key in keys]
+    await asyncio.to_thread(storage.delete_objects, keys + thumbnails)
     async with SessionFactory() as session:
         # ON DELETE CASCADE removes the event's photos, faces, guest sessions and imports.
         await session.execute(delete(Event).where(Event.id == event_id))

@@ -33,7 +33,7 @@ from app.database import SessionFactory
 from app.events.models import Event, EventStatus
 from app.events.progress import publish_progress
 from app.faces.engine import DetectedFace
-from app.faces.images import DecodedImage, InvalidImageError
+from app.faces.images import DecodedImage, InvalidImageError, make_thumbnail
 from app.faces.vector_store import face_id, replace_photo_faces
 from app.photos import storage
 from app.photos.models import Face, Photo, PhotoStatus
@@ -99,6 +99,11 @@ async def process_photo(ctx: WorkerContext, job: ClaimedPhoto) -> None:
     try:
         data = await asyncio.to_thread(storage.download_bytes, job.storage_key)
         image, faces = await ctx.faces.analyze(data)
+        # We have the photo decoded and shrunk already: save a small preview for grids.
+        thumbnail = await asyncio.to_thread(make_thumbnail, image)
+        await asyncio.to_thread(
+            storage.upload_bytes, storage.thumbnail_key(job.storage_key), thumbnail, "image/jpeg"
+        )
         ids = [face_id(job.id, index) for index in range(len(faces))]
         await replace_photo_faces(
             ctx.qdrant,

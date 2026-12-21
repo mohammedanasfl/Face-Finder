@@ -43,6 +43,7 @@ class UploadRequest(BaseModel):
 class UploadTarget(BaseModel):
     photo_id: uuid.UUID
     filename: str
+    sha256: str  # tells the browser which of its files this is, even if names repeat
     upload_url: str  # PUT the file here...
     headers: dict[str, str]  # ...with exactly these headers
 
@@ -71,6 +72,7 @@ class PhotoOut(BaseModel):
     last_error: str | None
     created_at: datetime
     view_url: str | None  # temporary link to the image; null until it is uploaded
+    thumbnail_url: str | None  # small preview; null until the worker has processed it
 
 
 class PhotoPage(BaseModel):

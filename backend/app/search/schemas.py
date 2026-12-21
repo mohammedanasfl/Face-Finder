@@ -9,6 +9,8 @@ class PhotoMatch(BaseModel):
     photo_id: uuid.UUID
     similarity: float  # 0..1: how closely the best face in the photo matches the selfie
     view_url: str  # temporary link to the full photo (valid ~15 minutes)
+    thumbnail_url: str  # small preview for the results grid
+    download_url: str  # same photo, but the browser saves it instead of showing it
     width: int | None
     height: int | None
 

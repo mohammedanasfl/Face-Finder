@@ -127,6 +127,10 @@ async def test_processing_indexes_faces_and_makes_them_searchable(
     assert len(faces) == 2
     assert len(faces[0].embedding) == 512 * 2  # float16 backup copy
     assert refreshed is not None and refreshed.index_version == 1  # cached searches go stale
+    thumbnail = await asyncio.to_thread(
+        storage.download_bytes, storage.thumbnail_key(photo.storage_key)
+    )
+    assert thumbnail[:2] == b"\xff\xd8"  # a JPEG preview was saved
 
     hits = await search_photos(
         ctx.qdrant,

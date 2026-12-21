@@ -1,7 +1,8 @@
 # Local development services. Start them with:  make up
 #
-# The API and worker run on your machine with `uv` (fast reloads while coding);
-# they are added here as containers in a later phase, for deployment.
+# While coding, the API and worker run on your machine with `uv` (fast reloads).
+# The "app" profile runs them as containers instead, the way the server does:
+#   make docker-up      (builds the image, migrates, starts api + worker)
 
 name: facefind
 
@@ -25,7 +26,7 @@ services:
       retries: 30
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.20.4
     ports: ["6333:6333", "6334:6334"]  # 6333 = REST + web dashboard at /dashboard, 6334 = gRPC
     volumes:
       - qdrant-data:/qdrant/storage
@@ -52,7 +53,53 @@ services:
       - s3-data:/data
       - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
 
+  # ---- The app itself (profile "app") ----------------------------------------
+  migrate:
+    profiles: ["app"]
+    build: ./backend
+    image: facefind-backend
+    command: ["alembic", "upgrade", "head"]
+    env_file: ./backend/.env
+    environment: &in-docker
+      # Inside Docker, services reach each other by service name, not localhost.
+      DATABASE_URL: postgresql+asyncpg://facefind:facefind@postgres:5432/facefind
+      QDRANT_URL: http://qdrant:6333
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://s3:8333
+      S3_PUBLIC_ENDPOINT_URL: http://localhost:8333  # what your browser can open
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    profiles: ["app"]
+    image: facefind-backend
+    env_file: ./backend/.env
+    environment: *in-docker
+    ports: ["8000:8000"]
+    volumes: [models:/models]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    profiles: ["app"]
+    image: facefind-backend
+    command: ["python", "-m", "app.worker"]
+    # The image's health check calls the API's /health/live; the worker has no
+    # web server, so it doesn't apply here.
+    healthcheck:
+      disable: true
+    env_file: ./backend/.env
+    environment: *in-docker
+    volumes: [models:/models]
+    # Gives running photos time to finish before Docker force-stops the worker.
+    stop_grace_period: 45s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
 volumes:
   postgres-data:
   qdrant-data:
   s3-data:
+  models:  # the face model, downloaded once with `make docker-models`
